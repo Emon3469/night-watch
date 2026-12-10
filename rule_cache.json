@@ -60,5 +60,20 @@
   "stop": false,
   "source": "parser",
   "problems": []
+ },
+ "02566e82a8fe184a1c8b5ccb7c3c6eec613c6ed00d6efc820c03c2d63fd514c0": {
+  "when": {
+   "fact": "event.amount",
+   "op": "gte",
+   "value": 1000
+  },
+  "then": {
+   "decision": "HOLD",
+   "reason": "MULE_ACTIVITY",
+   "freeze": false
+  },
+  "stop": false,
+  "source": "parser",
+  "problems": []
  }
 }

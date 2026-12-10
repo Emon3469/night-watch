@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: night-watch
+    runtime: docker
+    plan: starter            # always-on; free instances sleep and would lose live nights
+    healthCheckPath: /health
+    numInstances: 1          # state is in memory: never scale out
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
