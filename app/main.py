@@ -11,6 +11,7 @@ import json
 import logging
 import time
 from collections import Counter
+from contextlib import asynccontextmanager
 
 from fastapi import Body, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -189,7 +190,23 @@ async def _evict_loop():
                 n.close_journal(delete=True)
 
 
-@app.on_event("startup")
+async def _keepalive_loop():
+    """On hosts that sleep idle services (Render free tier), ping our own public URL so the
+    service stays awake through the whole evaluation window. Render sets RENDER_EXTERNAL_URL."""
+    import os
+    url = os.getenv("KEEPALIVE_URL") or os.getenv("RENDER_EXTERNAL_URL")
+    if not url or os.getenv("KEEPALIVE", "1") != "1":
+        return
+    import httpx
+    while True:
+        await asyncio.sleep(240)
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                await client.get(url.rstrip("/") + "/health")
+        except Exception:
+            pass
+
+
 async def _startup():
     # Crash recovery: replay every journaled night so a restart loses nothing.
     import glob
@@ -207,4 +224,15 @@ async def _startup():
                     STATS["nights_restored"] += 1
             except Exception as exc:
                 log.warning("journal replay failed for %s: %r", path, exc)
-    asyncio.create_task(_evict_loop())
+    return [asyncio.create_task(_evict_loop()), asyncio.create_task(_keepalive_loop())]
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    tasks = await _startup()
+    yield
+    for t in tasks:
+        t.cancel()
+
+
+app.router.lifespan_context = lifespan

@@ -2,15 +2,15 @@ services:
   - type: web
     name: night-watch
     runtime: docker
-    plan: starter            # always-on; free instances sleep and would lose live nights
+    plan: free               # works without a card; the service pings itself so it never sleeps
     healthCheckPath: /health
     numInstances: 1          # state is in memory: never scale out
     envVars:
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: OPENAI_API_KEY
-        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
         sync: false

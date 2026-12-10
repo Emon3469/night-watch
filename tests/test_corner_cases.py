@@ -14,6 +14,7 @@ import sys
 import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("JOURNAL", "0")
 os.environ.setdefault("RULE_CACHE_PATH", os.path.join(os.environ.get("TEMP", "/tmp"), "nw_test_cache.json"))
 
 import httpx  # noqa: E402

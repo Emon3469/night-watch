@@ -3,6 +3,7 @@ __pycache__/
 .env
 .venv/
 venv/
+journal/
+rule_cache.json
 rule_cache.json.tmp
 *.log
-journal/
