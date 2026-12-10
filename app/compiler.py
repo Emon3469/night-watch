@@ -212,28 +212,63 @@ def _extract_json(s: str) -> dict:
     return json.loads(s[i:j + 1])
 
 
-async def _call_llm(messages: list[dict]) -> Optional[dict]:
-    anth = os.getenv("ANTHROPIC_API_KEY")
-    oai = os.getenv("OPENAI_API_KEY")
+def providers() -> list[dict]:
+    """Every configured model provider, in priority order. Gemini, Groq and any
+    OpenAI-compatible endpoint use the same chat-completions shape."""
+    out = []
+    if os.getenv("ANTHROPIC_API_KEY"):
+        out.append({"name": "anthropic", "kind": "anthropic", "key": os.getenv("ANTHROPIC_API_KEY"),
+                    "url": os.getenv("ANTHROPIC_URL", "https://api.anthropic.com/v1/messages"),
+                    "model": os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")})
+    if os.getenv("OPENAI_API_KEY"):
+        out.append({"name": "openai", "kind": "chat", "key": os.getenv("OPENAI_API_KEY"),
+                    "url": os.getenv("OPENAI_URL", "https://api.openai.com/v1/chat/completions"),
+                    "model": os.getenv("OPENAI_MODEL", "gpt-4.1")})
+    if os.getenv("GEMINI_API_KEY"):
+        out.append({"name": "gemini", "kind": "chat", "key": os.getenv("GEMINI_API_KEY"),
+                    "url": os.getenv("GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+                    "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash")})
+    if os.getenv("GROQ_API_KEY"):
+        out.append({"name": "groq", "kind": "chat", "key": os.getenv("GROQ_API_KEY"),
+                    "url": os.getenv("GROQ_URL", "https://api.groq.com/openai/v1/chat/completions"),
+                    "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")})
+    return out
+
+
+async def _call_one(client: httpx.AsyncClient, p: dict, messages: list[dict]) -> dict:
+    if p["kind"] == "anthropic":
+        r = await client.post(p["url"], headers={"x-api-key": p["key"], "anthropic-version": "2023-06-01",
+                                                 "content-type": "application/json"},
+                              json={"model": p["model"], "max_tokens": 1500, "temperature": 0,
+                                    "system": SYSTEM_PROMPT, "messages": messages})
+        r.raise_for_status()
+        return _extract_json("".join(b.get("text", "") for b in r.json()["content"]))
+    body = {"model": p["model"], "temperature": 0, "response_format": {"type": "json_object"},
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages}
+    r = await client.post(p["url"], headers={"Authorization": f"Bearer {p['key']}"}, json=body)
+    if r.status_code == 400 and "response_format" in r.text:   # endpoint without JSON mode
+        body.pop("response_format")
+        r = await client.post(p["url"], headers={"Authorization": f"Bearer {p['key']}"}, json=body)
+    r.raise_for_status()
+    return _extract_json(r.json()["choices"][0]["message"]["content"])
+
+
+async def _call_llm(messages: list[dict], variant: int = 0) -> Optional[dict]:
+    """Try providers starting at a different one per vote (so two keys give two
+    independent models), failing over to the next on error, timeout or rate limit."""
+    ps = providers()
+    if not ps:
+        return None
+    order = ps[variant % len(ps):] + ps[:variant % len(ps)]
+    last: Exception = RuntimeError("no provider answered")
     async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-        if anth:
-            r = await client.post(
-                os.getenv("ANTHROPIC_URL", "https://api.anthropic.com/v1/messages"),
-                headers={"x-api-key": anth, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                json={"model": os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"), "max_tokens": 1500,
-                      "temperature": 0, "system": SYSTEM_PROMPT, "messages": messages})
-            r.raise_for_status()
-            return _extract_json("".join(b.get("text", "") for b in r.json()["content"]))
-        if oai:
-            r = await client.post(
-                os.getenv("OPENAI_URL", "https://api.openai.com/v1/chat/completions"),
-                headers={"Authorization": f"Bearer {oai}"},
-                json={"model": os.getenv("OPENAI_MODEL", "gpt-4.1"), "temperature": 0,
-                      "response_format": {"type": "json_object"},
-                      "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages})
-            r.raise_for_status()
-            return _extract_json(r.json()["choices"][0]["message"]["content"])
-    return None
+        for p in order:
+            try:
+                return await _call_one(client, p, messages)
+            except Exception as exc:
+                log.warning("provider %s failed: %r", p["name"], exc)
+                last = exc
+    raise last
 
 
 VARIANT_HINT = ("Before answering, silently split the text into its clauses, find the one keyword whose "
@@ -247,7 +282,7 @@ async def _llm_compile(text: str, variant: int = 0) -> tuple[Optional[dict], lis
     problems: list[str] = []
     for attempt in range(2):
         try:
-            out = await _call_llm(messages)
+            out = await _call_llm(messages, variant)
         except Exception as exc:  # network, timeout, bad JSON
             problems = [f"llm error: {type(exc).__name__}: {exc}"]
             continue
@@ -299,7 +334,7 @@ async def _compile_uncached(text: str) -> dict:
     # Two independent model compilations (different phrasing of the task) vote;
     # the deterministic parser is the third voter. Agreement is recorded in the audit.
     llm, llm_problems, votes = None, ["skipped"], []
-    if os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENAI_API_KEY"):
+    if providers():
         async def bounded(v: int):
             try:
                 return await asyncio.wait_for(_llm_compile(text, v), LLM_BUDGET)

@@ -86,8 +86,8 @@ Environment:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` | – | Enables the LLM condition compiler (strongly recommended) |
-| `ANTHROPIC_MODEL` / `OPENAI_MODEL` | `claude-sonnet-5-5` / `gpt-4.1` | Model used for compilation |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` | – | Any one enables the LLM condition compiler (strongly recommended). Set two for two independent voting models and automatic failover on errors or rate limits |
+| `ANTHROPIC_MODEL` / `OPENAI_MODEL` / `GEMINI_MODEL` / `GROQ_MODEL` | `claude-sonnet-5-5` / `gpt-4.1` / `gemini-2.5-flash` / `llama-3.3-70b-versatile` | Model per provider |
 | `LLM_TIMEOUT_S` | `6.0` | Per call; compilation must fit inside the 8 s request limit |
 | `RULE_COMBINE` | `severity` | How several matching non-stop rules combine: `severity` (DECLINE > HOLD > APPROVE) or `first` |
 | `REASON_CODES` | `all` | `all` matched rules' reasons in order, or only those of the `decision` |
