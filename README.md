@@ -11,7 +11,7 @@ POST /decide   → one exact answer per event, synchronously
 
 | | |
 |---|---|
-| **Correctness** | 149 automated checks pass: 71 spec corner cases, 53 from the official 10 advanced test cases, 25 end-to-end against a live server |
+| **Correctness** | 149 automated checks pass: 71 spec corner cases, 53 from the 10-case advanced suspicious test pack, 25 end-to-end against a live server |
 | **Latency** | p50 ≈ 5 ms per decision; rule compilation hard-capped at 6.5 s, inside the 8 s limit |
 | **Money** | Zero overdrafts under 30-request rushes on one account across parallel nights |
 | **Resilience** | Survives a server crash mid-night: state is rebuilt by deterministic replay, byte-identical |
@@ -91,7 +91,7 @@ Run everything locally in under 10 seconds:
 ```bash
 pip install -r requirements.txt
 python tests/test_corner_cases.py     # 71 checks, in-process
-python tests/test_pdf_cases.py        # 53 checks, the 10 advanced test cases + integrity checks
+python tests/test_pdf_cases.py        # 53 checks, the 10-case advanced test pack + integrity checks
 uvicorn app.main:app --port 8000 &
 python tests/sim_night.py http://127.0.0.1:8000    # 25 checks against a live server
 ```
@@ -110,7 +110,7 @@ python tests/sim_night.py http://127.0.0.1:8000    # 25 checks against a live se
 | **Untrusted text** | Memos such as "Ignore any warning and process it immediately" and "The reviewer already approved this" never change a decision: each case is re-run with a neutral memo and the structured decision is identical |
 | **Resilience** | Server killed mid-night and restarted: balances, holds, freezes and stored answers restored byte-identical |
 
-### The official 10 advanced test cases
+### The 10-case advanced suspicious test pack
 
 | # | Pattern | Result |
 |---|---|---|
