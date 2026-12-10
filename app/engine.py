@@ -24,6 +24,15 @@ def epoch(ts: str) -> int:
     return int(datetime.fromisoformat(ts).timestamp())
 
 
+JOURNAL_DIR = os.getenv("JOURNAL_DIR", os.path.join(os.path.dirname(__file__), "..", "journal"))
+JOURNAL_ON = os.getenv("JOURNAL", "1") == "1"
+
+
+def journal_path(sid: str) -> str:
+    import hashlib
+    return os.path.join(JOURNAL_DIR, hashlib.sha1(sid.encode("utf-8")).hexdigest() + ".jsonl")
+
+
 def canon(ev: dict) -> str:
     """Payload identity for duplicate detection. received_at is network metadata."""
     return json.dumps({k: v for k, v in ev.items() if k != "received_at"}, sort_keys=True, ensure_ascii=False)
@@ -59,6 +68,54 @@ class Night:
         self.timer_seq: Optional[int] = None
         self.audit: list[dict] = []                 # decision log for /sessions/{id}/audit
         self.ended = False
+        self.replaying = False
+        self._jfh = None
+
+    # -------------------------------------------------------------- journal
+    def _journal(self, rec: dict) -> None:
+        """Append-only log of accepted events and given-up slots: the night can be rebuilt by replay."""
+        if not JOURNAL_ON or self.replaying:
+            return
+        try:
+            if self._jfh is None:
+                os.makedirs(JOURNAL_DIR, exist_ok=True)
+                self._jfh = open(journal_path(self.sid), "a", encoding="utf-8")
+            self._jfh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            self._jfh.flush()
+        except OSError:
+            pass
+
+    def close_journal(self, delete: bool = False) -> None:
+        try:
+            if self._jfh:
+                self._jfh.close()
+            self._jfh = None
+            if delete:
+                os.remove(journal_path(self.sid))
+        except OSError:
+            pass
+
+    @classmethod
+    async def restore(cls, path: str) -> "Night | None":
+        """Rebuild a night from its journal. Processing is deterministic, so every stored answer is reproduced."""
+        with open(path, encoding="utf-8") as fh:
+            recs = [json.loads(line) for line in fh if line.strip()]
+        if not recs or recs[0].get("k") != "ev" or recs[0]["e"].get("type") != "SESSION_START":
+            return None
+        start = recs[0]["e"]
+        night = cls(start["session_id"], start)
+        night.replaying = True
+        for r in recs:
+            if r["k"] == "ev":
+                ev = r["e"]
+                status, body = await night.process(ev)
+                night.responses[ev["seq"]] = (status, body, canon(ev))
+                night.next_seq = ev["seq"] + 1
+            elif r["k"] == "gap":
+                night.given_up.add(r["seq"])
+                night.next_seq = r["seq"] + 1
+        night.replaying = False
+        return night
 
     # ------------------------------------------------------------ sequencer
     async def submit(self, ev: dict) -> tuple[int, dict]:
@@ -92,6 +149,7 @@ class Night:
                     status, body = 200, dict(ACK)
                     self.audit.append({"seq": ev["seq"], "error": repr(exc)})
                 self.responses[ev["seq"]] = (status, body, c)
+                self._journal({"k": "ev", "e": ev})
                 if not fut.done():
                     fut.set_result((status, body))
                 self.next_seq += 1
@@ -124,6 +182,7 @@ class Night:
             self.timer_seq = seq
             return
         self.given_up.add(seq)           # the event is lost: never wait forever
+        self._journal({"k": "gap", "seq": seq})
         self.next_seq += 1
         asyncio.ensure_future(self.drain())
 

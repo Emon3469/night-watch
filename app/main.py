@@ -170,9 +170,27 @@ async def _evict_loop():
         await asyncio.sleep(600)
         now = time.time()
         for sid in [s for s, n in NIGHTS.items() if now - n.touched > SESSION_TTL_S]:
-            NIGHTS.pop(sid, None)
+            n = NIGHTS.pop(sid, None)
+            if n:
+                n.close_journal(delete=True)
 
 
 @app.on_event("startup")
 async def _startup():
+    # Crash recovery: replay every journaled night so a restart loses nothing.
+    import glob
+    import os
+    from .engine import JOURNAL_DIR, JOURNAL_ON
+    if JOURNAL_ON:
+        for path in glob.glob(os.path.join(JOURNAL_DIR, "*.jsonl")):
+            try:
+                if time.time() - os.path.getmtime(path) > SESSION_TTL_S:
+                    os.remove(path)
+                    continue
+                night = await Night.restore(path)
+                if night:
+                    NIGHTS[night.sid] = night
+                    STATS["nights_restored"] += 1
+            except Exception as exc:
+                log.warning("journal replay failed for %s: %r", path, exc)
     asyncio.create_task(_evict_loop())

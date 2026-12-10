@@ -236,8 +236,14 @@ async def _call_llm(messages: list[dict]) -> Optional[dict]:
     return None
 
 
-async def _llm_compile(text: str) -> tuple[Optional[dict], list[str]]:
-    messages = [{"role": "user", "content": f"Text: {json.dumps(text, ensure_ascii=False)}\nAnswer:"}]
+VARIANT_HINT = ("Before answering, silently split the text into its clauses, find the one keyword whose "
+                "meaning matches each clause in every detail (key, event kinds, window, whether the current "
+                "event counts), then rebuild the grouping exactly as spoken. ")
+
+
+async def _llm_compile(text: str, variant: int = 0) -> tuple[Optional[dict], list[str]]:
+    hint = VARIANT_HINT if variant else ""
+    messages = [{"role": "user", "content": f"{hint}Text: {json.dumps(text, ensure_ascii=False)}\nAnswer:"}]
     problems: list[str] = []
     for attempt in range(2):
         try:
@@ -290,17 +296,34 @@ async def _compile_uncached(text: str) -> dict:
     det = fallback_parse(text)
     det_ok = det is not None and not verify(det, text)
 
-    llm, llm_problems = (None, ["skipped"])
+    # Two independent model compilations (different phrasing of the task) vote;
+    # the deterministic parser is the third voter. Agreement is recorded in the audit.
+    llm, llm_problems, votes = None, ["skipped"], []
     if os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENAI_API_KEY"):
-        try:
-            llm, llm_problems = await asyncio.wait_for(_llm_compile(text), LLM_BUDGET)
-        except asyncio.TimeoutError:
-            llm, llm_problems = None, ["llm budget exceeded"]
+        async def bounded(v: int):
+            try:
+                return await asyncio.wait_for(_llm_compile(text, v), LLM_BUDGET)
+            except asyncio.TimeoutError:
+                return None, ["llm budget exceeded"]
+        votes = await asyncio.gather(bounded(0), bounded(1))
+        good = [o for o, p in votes if o is not None and not p]
+        key = lambda c: json.dumps(c.get("when"), sort_keys=True)
+        det_key = json.dumps(det, sort_keys=True) if det_ok else None
+        if len(good) == 2 and key(good[0]) == key(good[1]):
+            llm, llm_problems, source = good[0], [], "llm x2 agree"
+        elif good:
+            pick = next((g for g in good if key(g) == det_key), None)
+            llm, llm_problems = (pick or good[0]), []
+            source = "llm+parser-agree" if pick else ("llm (models disagreed)" if len(good) == 2 else "llm x1")
+            if len(good) == 2 and not pick:
+                problems = ["model compilations disagreed: " + " | ".join(key(g) for g in good)]
+        else:
+            llm, llm_problems = next(((o, p) for o, p in votes if o is not None), (None, votes[0][1]))
 
     if llm is not None and not llm_problems:
-        when, source = llm["when"], "llm"
-        if det_ok and json.dumps(det, sort_keys=True) == json.dumps(when, sort_keys=True):
-            source = "llm+parser-agree"
+        when = llm["when"]
+        if det_ok and json.dumps(det, sort_keys=True) == json.dumps(when, sort_keys=True) and source == "llm x2 agree":
+            source = "llm x2 + parser agree"
     elif det_ok:
         when, source = det, "parser"
     elif llm is not None:

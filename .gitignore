@@ -5,3 +5,4 @@ __pycache__/
 venv/
 rule_cache.json.tmp
 *.log
+journal/
