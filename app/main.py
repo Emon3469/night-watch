@@ -13,7 +13,7 @@ import time
 from collections import Counter
 
 from fastapi import Body, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from .compiler import compile_ruleset, compile_text
 from .engine import SEVERITY, Night, epoch
@@ -88,8 +88,22 @@ async def decide(request: Request):
 @app.get("/")
 async def root():
     return {"service": "Night Watch", "graded_endpoints": ["GET /health", "POST /decide"],
-            "tools": ["GET /sessions", "GET /sessions/{id}", "GET /sessions/{id}/audit",
+            "tools": ["GET /console", "GET /sessions", "GET /sessions/{id}", "GET /sessions/{id}/audit",
                       "POST /rules/compile", "POST /rules/backtest", "GET /metrics"]}
+
+
+_CONSOLE = None
+
+
+@app.get("/console", response_class=HTMLResponse)
+async def console():
+    """Interactive risk-desk console: live nights, decisions, rule playground, backtest."""
+    global _CONSOLE
+    if _CONSOLE is None:
+        import os
+        with open(os.path.join(os.path.dirname(__file__), "console.html"), encoding="utf-8") as fh:
+            _CONSOLE = fh.read()
+    return _CONSOLE
 
 
 @app.get("/sessions")

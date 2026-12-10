@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Watch · Risk Desk Console</title>
+<style>
+  :root { --bg:#0f0b1a; --panel:#1a1429; --line:#2e2545; --text:#ece8f5; --dim:#9a90b3; --pink:#ff4fa3; --amber:#ffb44f; --green:#4fd69c; --red:#ff5d6c; --blue:#6fa8ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:baseline; gap:14px; padding:16px 22px; border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:20px; letter-spacing:.5px; } header h1 b { color:var(--pink); }
+  header span { color:var(--dim); }
+  main { display:grid; grid-template-columns:260px 1fr; min-height:calc(100vh - 60px); }
+  aside { border-right:1px solid var(--line); padding:14px; }
+  section { padding:16px 22px; overflow:auto; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); margin:18px 0 8px; }
+  .night { padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin-bottom:6px; cursor:pointer; }
+  .night.on { border-color:var(--pink); background:#24183a; }
+  .night small { color:var(--dim); display:block; }
+  .tabs { display:flex; gap:6px; margin-bottom:10px; }
+  .tabs button, .btn { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:7px; padding:7px 12px; cursor:pointer; font:inherit; }
+  .tabs button.on, .btn.primary { border-color:var(--pink); color:#fff; background:#3a1a3a; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--dim); font-weight:600; }
+  .num { font-variant-numeric:tabular-nums; text-align:right; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:20px; font-size:12px; font-weight:600; }
+  .APPROVE { background:#173a2c; color:var(--green); } .HOLD { background:#3d2e14; color:var(--amber); }
+  .DECLINE { background:#3e1820; color:var(--red); } .ACK { background:#232038; color:var(--dim); }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .kpi b { display:block; font-size:22px; font-variant-numeric:tabular-nums; } .kpi span { color:var(--dim); font-size:12px; }
+  textarea { width:100%; min-height:110px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:13px/1.4 ui-monospace, Consolas, monospace; }
+  pre { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; white-space:pre-wrap; word-break:break-word; font:12px/1.4 ui-monospace, Consolas, monospace; margin:0; }
+  .muted { color:var(--dim); } .row { display:flex; gap:8px; align-items:center; margin:8px 0; }
+  .frozen { color:var(--red); font-weight:600; }
+  .facts { color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<header><h1>NIGHT <b>WATCH</b></h1><span>risk desk console · AI writes the rule, never the verdict</span><span id="lat" style="margin-left:auto"></span></header>
+<main>
+  <aside>
+    <h2>Live nights</h2>
+    <div id="nights" class="muted">No nights yet.</div>
+  </aside>
+  <section>
+    <div class="tabs">
+      <button data-tab="night" class="on">Night</button>
+      <button data-tab="rules">Rule playground</button>
+      <button data-tab="backtest">Backtest</button>
+    </div>
+
+    <div id="tab-night">
+      <div id="night-empty" class="muted">Pick a night on the left. Every /decide call shows up here as it is decided.</div>
+      <div id="night-view" hidden>
+        <div class="kpis" id="kpis"></div>
+        <h2>Accounts</h2><table id="accounts"></table>
+        <h2>Live ruleset</h2><table id="ruleset"></table>
+        <h2>Decisions (newest first)</h2><table id="decisions"></table>
+      </div>
+    </div>
+
+    <div id="tab-rules" hidden>
+      <p class="muted">Type a rule the way the risk desk says it. See exactly what it compiles to, how it was compiled, and whether the verifier accepts it, before it ever goes live.</p>
+      <textarea id="ruletext">If the customer's SIM was swapped 60 minutes ago or less, and it's a transfer to a payee they have never paid before, and on top of both of those either the amount is 50000 Taka or more or the account has already sent 1 or more outgoing payments (transfers, MFS cash-outs, card payments or bill payments) in the 10 minutes before this one, then decline it as an account takeover, freeze the account, and don't check any further rules.</textarea>
+      <div class="row"><button class="btn primary" id="compile">Compile</button><span id="compile-meta" class="muted"></span></div>
+      <pre id="compiled">—</pre>
+    </div>
+
+    <div id="tab-backtest" hidden>
+      <p class="muted">Shadow mode: replay the selected night under a candidate ruleset and see which decisions would change. Read-only; the live night is untouched.</p>
+      <textarea id="candidate">{"version":"candidate","default":{"decision":"APPROVE","reason":"NONE"},"rules":[{"id":"BIG","priority":1,"enabled":true,"text":"If the amount is 10000 Taka or more, hold it for the analysts as mule activity, and keep checking the rest."}]}</textarea>
+      <div class="row"><button class="btn primary" id="runbt">Run backtest on selected night</button><span id="bt-meta" class="muted"></span></div>
+      <table id="bt"></table>
+    </div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pill = d => `<span class="pill ${esc(d)}">${esc(d)}</span>`;
+let current = null;
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  ['night','rules','backtest'].forEach(t => $('#tab-' + t).hidden = (t !== b.dataset.tab));
+});
+
+async function j(url, opts) { const r = await fetch(url, opts); return r.json(); }
+
+async function refresh() {
+  try {
+    const [nights, m] = await Promise.all([j('/sessions'), j('/metrics')]);
+    $('#lat').textContent = m.latency_ms.p50 != null ? `p50 ${m.latency_ms.p50} ms · p99 ${m.latency_ms.p99} ms · ${m.latency_ms.n} calls` : '';
+    const ids = Object.keys(nights).reverse();
+    if (!current && ids.length) current = ids[0];
+    $('#nights').innerHTML = ids.length ? ids.map(id => `<div class="night ${id === current ? 'on' : ''}" data-id="${esc(id)}">
+        <b>${esc(id)}</b><small>${nights[id].events} events · next seq ${nights[id].next_seq}${nights[id].ended ? ' · ended' : ''}</small></div>`).join('')
+      : 'No nights yet.';
+    document.querySelectorAll('.night').forEach(el => el.onclick = () => { current = el.dataset.id; refresh(); });
+    if (current) await showNight(current);
+  } catch (e) { /* server restarting */ }
+}
+
+async function showNight(id) {
+  const [s, a] = await Promise.all([j('/sessions/' + encodeURIComponent(id)), j('/sessions/' + encodeURIComponent(id) + '/audit')]);
+  if (s.error) return;
+  $('#night-empty').hidden = true; $('#night-view').hidden = false;
+  const dec = a.decisions.filter(d => d.decision);
+  const count = k => dec.filter(d => d.decision === k).length;
+  const holds = Object.values(s.open_holds).reduce((x, h) => x + h.amount, 0);
+  $('#kpis').innerHTML = [
+    ['Events processed', s.events_processed], ['Ruleset', s.ruleset_version ?? '—'],
+    ['Approved', count('APPROVE')], ['Held', count('HOLD')], ['Declined', count('DECLINE')],
+    ['Open holds (Tk)', holds.toLocaleString()], ['Lost seqs given up', s.given_up.length],
+    ['Confirmed fraud payees', s.confirmed_fraud_payees.length]
+  ].map(([k, v]) => `<div class="kpi"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+  $('#accounts').innerHTML = '<tr><th>Account</th><th class="num">Opening</th><th class="num">Available</th><th>Status</th></tr>' +
+    Object.entries(s.accounts).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.opening.toLocaleString()}</td>
+      <td class="num">${v.available.toLocaleString()}</td><td>${v.frozen ? '<span class="frozen">FROZEN</span>' : 'active'}</td></tr>`).join('');
+  const rs = a.rulesets[a.rulesets.length - 1];
+  $('#ruleset').innerHTML = rs ? '<tr><th>Rule</th><th>Outcome</th><th>Compiled by</th><th>Condition</th></tr>' + rs.rules.map(r =>
+    `<tr><td>${esc(r.id)}<br><span class="muted">prio ${esc(r.priority)}</span></td>
+     <td>${pill(r.then.decision)} ${esc(r.then.reason)}${r.then.freeze ? ' · freeze' : ''}${r.stop ? ' · stop' : ''}</td>
+     <td>${esc(r.source)}${r.problems && r.problems.length ? '<br><span class="frozen">' + esc(r.problems.join('; ')) + '</span>' : ''}</td>
+     <td><pre>${esc(JSON.stringify(r.when))}</pre></td></tr>`).join('') : '';
+  $('#decisions').innerHTML = '<tr><th>Seq</th><th>Event</th><th class="num">Amount</th><th>Decision</th><th>Rules · facts</th></tr>' +
+    dec.slice().reverse().slice(0, 200).map(d => `<tr><td>${d.seq}</td><td>${esc(d.type)}<br><span class="muted">${esc(d.account_id)}</span></td>
+      <td class="num">${d.amount.toLocaleString()}</td><td>${pill(d.decision)}</td>
+      <td>${esc(d.matched_rules.join(', ') || '—')}<div class="facts">${esc(Object.entries(d.facts || {}).map(([k, v]) => k + '=' + JSON.stringify(v)).join('  '))}</div></td></tr>`).join('');
+}
+
+$('#compile').onclick = async () => {
+  $('#compile-meta').textContent = 'compiling…';
+  const t0 = performance.now();
+  const r = await j('/rules/compile', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({text: $('#ruletext').value})});
+  $('#compile-meta').textContent = `${Math.round(performance.now() - t0)} ms · compiled by: ${r.source}${r.problems && r.problems.length ? ' · problems: ' + r.problems.join('; ') : ' · verifier: clean'}`;
+  $('#compiled').textContent = JSON.stringify({when: r.when, then: r.then, stop: r.stop}, null, 2);
+};
+
+$('#runbt').onclick = async () => {
+  if (!current) { $('#bt-meta').textContent = 'pick a night first'; return; }
+  let rules; try { rules = JSON.parse($('#candidate').value); } catch (e) { $('#bt-meta').textContent = 'candidate is not valid JSON'; return; }
+  const r = await j('/rules/backtest', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({session_id: current, rules})});
+  if (r.error) { $('#bt-meta').textContent = r.error; return; }
+  $('#bt-meta').textContent = `${r.changed} of ${r.events} money-out decisions would change`;
+  $('#bt').innerHTML = '<tr><th>Seq</th><th class="num">Amount</th><th>Live</th><th>Candidate</th><th>Candidate rules</th></tr>' +
+    r.rows.map(x => `<tr${x.live !== x.candidate ? ' style="background:#24183a"' : ''}><td>${x.seq}</td><td class="num">${x.amount.toLocaleString()}</td>
+      <td>${pill(x.live)}</td><td>${pill(x.candidate)}</td><td>${esc(x.candidate_rules.join(', ') || '—')}</td></tr>`).join('');
+};
+
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

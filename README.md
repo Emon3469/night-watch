@@ -52,12 +52,22 @@ RULES_UPDATE / SESSION_START
 | `app/compiler.py` | English → rule AST (outcome parser, LLM, verifier, cache) |
 | `app/fallback_parser.py` | Conservative deterministic parser for common rule shapes |
 | `app/validation.py` | Request validation |
-| `tests/sim_night.py` | End-to-end night: out-of-order, duplicates, lost event, rush, holds, freeze |
+| `app/console.html` | The console page |
+| `tests/sim_night.py` | End-to-end night against a running server: out-of-order, duplicates, lost event, rush, holds, freeze |
+| `tests/test_corner_cases.py` | 71 adversarial checks, in-process, each tied to a line of the spec |
+| `tests/replay_night.py` | Replays an official practice night file and diffs every graded field |
+
+## Reliability features
+
+- **Two-model voting compiler.** Each rule is compiled twice in parallel with differently phrased instructions; the deterministic parser is a third voter. Agreement, disagreement and verifier problems are stored in the audit log for every rule.
+- **Crash-safe journal.** Every accepted event and every given-up seq is appended to a per-night journal. On restart, the service replays the journals; because processing is deterministic, every balance, hold, freeze and stored answer is reproduced exactly (duplicates after a restart still get their first answer).
+- **Hard time budget.** Rule compilation is capped at 6.5 s so no request can pass the 8 s limit.
 
 ## Extra endpoints (read-only, never change a live night)
 
 | Endpoint | What it is for |
 |---|---|
+| `GET /console` | Interactive risk-desk console: live nights, decision stream with facts, rule playground, backtest |
 | `GET /sessions/{id}` | Live state of a night: balances, freezes, open holds, hold capacity, confirmed fraud payees |
 | `GET /sessions/{id}/audit` | Every ruleset that was live (with its compiled AST and how it was compiled) and every decision with its facts |
 | `POST /rules/compile` | Dry run: `{"text": "..."}` or a whole ruleset → the exact compiled rule plus verifier problems |
