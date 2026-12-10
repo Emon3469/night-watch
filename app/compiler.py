@@ -225,9 +225,9 @@ def providers() -> list[dict]:
                     "url": os.getenv("OPENAI_URL", "https://api.openai.com/v1/chat/completions"),
                     "model": os.getenv("OPENAI_MODEL", "gpt-4.1")})
     if os.getenv("GEMINI_API_KEY"):
-        out.append({"name": "gemini", "kind": "chat", "key": os.getenv("GEMINI_API_KEY"),
-                    "url": os.getenv("GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
-                    "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash")})
+        out.append({"name": "gemini", "kind": "gemini", "key": os.getenv("GEMINI_API_KEY"),
+                    "url": os.getenv("GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/models"),
+                    "model": os.getenv("GEMINI_MODEL", "gemini-flash-latest")})
     if os.getenv("GROQ_API_KEY"):
         out.append({"name": "groq", "kind": "chat", "key": os.getenv("GROQ_API_KEY"),
                     "url": os.getenv("GROQ_URL", "https://api.groq.com/openai/v1/chat/completions"),
@@ -243,6 +243,17 @@ async def _call_one(client: httpx.AsyncClient, p: dict, messages: list[dict]) ->
                                     "system": SYSTEM_PROMPT, "messages": messages})
         r.raise_for_status()
         return _extract_json("".join(b.get("text", "") for b in r.json()["content"]))
+    if p["kind"] == "gemini":
+        # native generateContent: works with every Gemini key style (AIza... and AQ....)
+        contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+                    for m in messages]
+        r = await client.post(f"{p['url']}/{p['model']}:generateContent",
+                              headers={"x-goog-api-key": p["key"], "content-type": "application/json"},
+                              json={"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]}, "contents": contents,
+                                    "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}})
+        r.raise_for_status()
+        parts = r.json()["candidates"][0]["content"]["parts"]
+        return _extract_json("".join(x.get("text", "") for x in parts if not x.get("thought")))
     body = {"model": p["model"], "temperature": 0, "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages}
     r = await client.post(p["url"], headers={"Authorization": f"Bearer {p['key']}"}, json=body)
