@@ -33,7 +33,8 @@ from .fallback_parser import parse_condition as fallback_parse
 log = logging.getLogger("nightwatch.compiler")
 
 CACHE_PATH = os.getenv("RULE_CACHE_PATH", os.path.join(os.path.dirname(__file__), "..", "rule_cache.json"))
-LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT_S", "6.0"))
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT_S", "5.0"))
+LLM_BUDGET = float(os.getenv("LLM_BUDGET_S", "6.5"))  # whole compile must fit the 8 s request limit
 _cache: dict[str, dict] = {}
 _inflight: dict[str, asyncio.Future] = {}
 
@@ -291,7 +292,10 @@ async def _compile_uncached(text: str) -> dict:
 
     llm, llm_problems = (None, ["skipped"])
     if os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENAI_API_KEY"):
-        llm, llm_problems = await _llm_compile(text)
+        try:
+            llm, llm_problems = await asyncio.wait_for(_llm_compile(text), LLM_BUDGET)
+        except asyncio.TimeoutError:
+            llm, llm_problems = None, ["llm budget exceeded"]
 
     if llm is not None and not llm_problems:
         when, source = llm["when"], "llm"
