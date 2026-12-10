@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from .compiler import compile_ruleset
 from .evaluator import evaluate, facts_read, resolve_fact
-from .keywords import MONEY_IN, MONEY_OUT
+from .keywords import ALL_FACTS, MONEY_IN, MONEY_OUT
 
 ACK = {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}
 SEVERITY = {"APPROVE": 0, "HOLD": 1, "DECLINE": 2}
@@ -230,7 +230,7 @@ class Night:
         for r in rs["rules"]:
             facts_read(r["when"], names)
         facts = {n: resolve_fact(n, ev, t, ctx, cache) for n in names
-                 if not n.startswith("event.") and not n.startswith("undefined.")}
+                 if n in ALL_FACTS and not n.startswith("event.")}
 
         # step 5: hold capacity (by the Dhaka hour in which the event happened)
         bucket = ev["ts"][:13]
